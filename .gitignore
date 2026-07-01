@@ -1,0 +1,9 @@
+data/staging/
+data/raw/
+.DS_Store
+__pycache__/
+*.pyc
+
+# banco final vai como asset de Release do GitHub, nao commitado no git
+# (ultrapassa o limite de 100MB por arquivo do git -- ver README)
+db/*.sqlite
