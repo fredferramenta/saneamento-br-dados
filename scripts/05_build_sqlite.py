@@ -278,13 +278,23 @@ def carrega_dim_variavel(con):
 
 
 def carrega_fato_municipio_sinisa(con, prestador_ids, cod_ibge_validos):
+    """Alguns arquivos-fonte do SINISA tem defeito confirmado: 2 planilhas
+    de 'Agua - Locais + Regionais/2023' (Informacoes Administrativo
+    Financeiro e Gestao Tecnica) trazem 'cod_IBGE' como uma sequencia
+    116xxx incremental (110002, 110003, 110004...), nao o codigo IBGE real
+    (ex. Ariquemes deveria ser 1100023, nao 110002) -- a coluna 'Municipio'
+    ao lado esta correta, so' o codigo esta errado. Linhas com cod_ibge fora
+    de dim_municipio sao descartadas (nao inventamos correspondencia por
+    nome) e logadas para auditoria."""
     path = STAGING_DIR / "fato_valor_municipio.csv"
     batch = []
     n = 0
+    rejeitados = {}  # cod_ibge invalido -> (ano, modulo, escopo) exemplo
     with open(path, encoding="utf-8", newline="") as f:
         for r in csv.DictReader(f):
             cod_ibge = int(r["cod_ibge"])
             if cod_ibge not in cod_ibge_validos:
+                rejeitados.setdefault(cod_ibge, (r["ano"], r["modulo"], r["escopo"]))
                 continue
             id_prestador = prestador_ids.get(r["prestador_key"]) if r["prestador_key"] else None
             batch.append((
@@ -297,7 +307,14 @@ def carrega_fato_municipio_sinisa(con, prestador_ids, cod_ibge_validos):
                 batch = []
     if batch:
         con.executemany("INSERT INTO fato_valor_municipio VALUES (?,?,?,?,?,?,?,?,?)", batch)
-    print(f"fato_valor_municipio (SINISA): {n} linhas")
+    print(f"fato_valor_municipio (SINISA): {n} linhas ({len(rejeitados)} codigos de municipio invalidos rejeitados)")
+    if rejeitados:
+        with open(STAGING_DIR / "sinisa_cod_ibge_invalidos.csv", "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["cod_ibge_invalido", "ano_exemplo", "modulo_exemplo", "escopo_exemplo"])
+            for cod, (ano, modulo, escopo) in sorted(rejeitados.items()):
+                w.writerow([cod, ano, modulo, escopo])
+        print(f"  -> lista em data/staging/sinisa_cod_ibge_invalidos.csv")
 
 
 def carrega_fato_municipio_snis(con, prestador_ids, prefixo6_para_ibge):

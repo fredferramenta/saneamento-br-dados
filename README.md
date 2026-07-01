@@ -14,8 +14,8 @@ sqlite3 db/sinisa_snis.sqlite
 ```
 
 ```sql
--- serie historica de atendimento de agua de um municipio (SINISA, 2023-2024)
-SELECT cod_ibge, ano, agua_IAG0001 AS atendimento_agua_pct
+-- serie historica de populacao residente de um municipio (SINISA, 2023-2024)
+SELECT cod_ibge, ano, agua_DFE0001 AS populacao_total
 FROM vw_agua_base_municipal
 WHERE cod_ibge = 3106200  -- Belo Horizonte
 ORDER BY ano;
@@ -28,7 +28,9 @@ WHERE cod_ibge = 3106200 AND fonte_variavel = 'L' AND codigo_variavel = 'GE001'
 ORDER BY ano;
 ```
 
-Numeros do banco atual: 5.571 municipios, 34 territorios (UF/macrorregiao/Brasil), 4.202 prestadores, 990 variaveis documentadas, ~14,9M linhas em `fato_valor_municipio`, ~2M em `fato_valor_prestador`. Cobertura temporal: SNIS 1995-2022, SINISA 2023-2024. Arquivo final: ~1,3 GB (ver "Tamanho do banco e distribuicao").
+Numeros do banco atual: 5.571 municipios, 34 territorios (UF/macrorregiao/Brasil), 3.858 prestadores, 873 variaveis documentadas, ~13,2M linhas em `fato_valor_municipio`, ~2M em `fato_valor_prestador`. Cobertura temporal: SNIS 1995-2022, SINISA 2023-2024. Arquivo final: ~1,18 GB (ver "Tamanho do banco e distribuicao").
+
+**So' dados brutos, sem indicadores calculados.** Por decisao consciente, este banco carrega apenas os codigos de **informacao** (`CAD/GTA/GTE/GFI/COE/DFE`) -- os codigos de **indicador** (`IAG/IFA/IES/IFE/IFB`, ex. "% de atendimento com agua") sao formulas aplicadas em cima dessa mesma informacao bruta, e guardar os dois seria redundante. Quem precisar do indicador pronto recalcula a partir da informacao (a formula de cada indicador esta descrita no glossario oficial do SINISA) ou comenta o bloco de exclusao em `03_parse_sinisa_xlsx.py` (procurar por "PULADO (indicador").
 
 ## Como foi construido
 
@@ -78,7 +80,7 @@ Para facilitar consultas exploratorias sem escrever `JOIN`/`PIVOT` manual, ha 8 
 
 Exemplo:
 ```sql
-SELECT cod_ibge, ano, agua_IAG0001 AS atendimento_agua_pct
+SELECT cod_ibge, ano, agua_DFE0001 AS populacao_total
 FROM vw_agua_base_municipal
 WHERE cod_ibge = 3106200 -- Belo Horizonte
 ORDER BY ano;
@@ -90,9 +92,10 @@ A primeira versao deste banco saiu com **2,16 GB** — maior do que devia. Medin
 
 1. **Indice sobre `escopo` custava 393 MB sozinho** — mais que qualquer outro indice do banco — para indexar uma coluna de baixissima cardinalidade (3-5 valores repetidos em 15 milhoes de linhas). Removido; o ganho de seletividade era proximo de zero.
 2. **`fonte_variavel` e `escopo` guardados por extenso** (`"locais_regionais"`, `"SNIS_LEGADO"`...) em toda linha de fato. Substituidos por codigos curtos (`S`/`L`, `BM`/`LR`/`SD`/`SA`/`UF` — mapa na secao "Modelo de dados") nas tabelas de fato, mantendo o nome por extenso nas dimensoes (que tem poucas linhas, sem custo).
-3. De brinde, um `CREATE TABLE ... SELECT DISTINCT` removeu ~675 mil linhas de **duplicata exata** (o achado do bloco "Dados Gerais" descrito abaixo) antes de gerar os indices finais.
+3. Um `CREATE TABLE ... SELECT DISTINCT` removeu linhas de **duplicata exata** (o achado do bloco "Dados Gerais" descrito abaixo) antes de gerar os indices finais.
+4. Os codigos de **indicador** (`IAG/IFA/IES/IFE/IFB`) deixaram de ser carregados -- sao calculados a partir da informacao bruta ja presente no banco, guardar os dois seria redundante (decisao do usuario, ver "Uso rapido").
 
-Resultado: **1,3 GB** (39% menor), com os mesmos dados e as mesmas consultas funcionando. Isso e' bem feito agora, mas e' importante ser honesto sobre o limite real: **mesmo otimizado, um arquivo de ~15 milhoes de linhas de dado granular nao cabe no limite de 100 MB por arquivo do git** — isso nao e' falta de otimizacao, e' o tamanho real de 28 anos de serie historica por municipio. Por isso o `.sqlite` final vai como **asset de Release do GitHub** (limite de 2 GB por arquivo, fora do limite de tamanho de blob do git), nao commitado direto no repositorio — o repositorio git em si fica leve (so' codigo + glossario + documentacao).
+Resultado: **1,18 GB** (46% menor que a primeira versao), com os mesmos dados de informacao bruta e as mesmas consultas funcionando. Isso e' bem feito agora, mas e' importante ser honesto sobre o limite real: **mesmo otimizado, um arquivo de ~13 milhoes de linhas de dado granular nao cabe no limite de 100 MB por arquivo do git** — isso nao e' falta de otimizacao, e' o tamanho real de 28 anos de serie historica por municipio. Por isso o `.sqlite` final vai como **asset de Release do GitHub** (limite de 2 GB por arquivo, fora do limite de tamanho de blob do git), nao commitado direto no repositorio — o repositorio git em si fica leve (so' codigo + glossario + documentacao).
 
 ## Riscos e limites conhecidos (leia antes de usar para serie historica)
 
@@ -100,6 +103,7 @@ Resultado: **1,3 GB** (39% menor), com os mesmos dados e as mesmas consultas fun
 - **`base_municipal` x `locais_regionais` nao sao identicos.** Ambos tem grao municipio e replicam o prestador regional por municipio atendido, mas a contagem de municipios distintos difere um pouco entre os dois recortes no mesmo ano/modulo (ex.: 2023 agua: 5.241 vs 5.284). Ver `relatorio_validacao.md` para a divergencia exata por ano/modulo. Tratamos como `escopo` distinto de proposito, sem forcar uniao.
 - **Heterogeneidade de unidade monetaria no Balanco Patrimonial** (achado replicado dos scripts anteriores do projeto, `process_balanco.py`): parte dos prestadores reporta em R$ mil, outra parte em R$ direto. Este pipeline **nao aplica** a heuristica de correcao — os valores de Balanco estao como no arquivo original.
 - **Campos do bloco "Dados Gerais" repetidos entre arquivos-fonte.** Codigos como `CAD0002`/`CAD0003`/`CAD0005`/`CAD0006`/`DFE0001-3` aparecem em varias planilhas diferentes do mesmo escopo (ex.: Indicadores + 2 planilhas de Informacoes de um mesmo modulo/ano), entao a mesma linha de fato aparecia mais de uma vez. As repeticoes com valor **identico** ja' foram removidas na carga (`05_build_sqlite.py`, ~675 mil linhas). Sobraram **13.284 grupos com valor divergente** entre repeticoes (ver `relatorio_validacao.md`): os campos de data `CAD2005/2006/2105/2106` divergem só no formato de serializacao (`04/02/1999` vs `1999-02-04 00:00:00`, mesma data), e 56 grupos de `CAD0002` divergem por motivo nao identificado (baixo risco, mas vale conferir antes de usar esse campo para segmentacao fina).
+- **Defeito confirmado em 2 planilhas-fonte: `cod_IBGE` sequencial, nao o codigo real.** `SINISA_AGUA_Informacoes_Administrativo e Financeiro_Prestadores locais e regionais_2023.xlsx` e `SINISA_AGUA_Informacoes_Gestao Tecnica Agua_Prestadores locais e regionais_2023.xlsx` trazem a coluna `cod_IBGE` como uma sequencia incremental (110002, 110003, 110004...) em vez do codigo real (Ariquemes deveria ser `1100023`, nao `110002`) — o nome do municipio na coluna ao lado esta correto, so' o codigo esta errado. Resultado: **nao ha dados de agua/2023/`locais_regionais` em `fato_valor_municipio`** (5.241 linhas de cod_ibge invalido descartadas, listadas em `data/staging/sinisa_cod_ibge_invalidos.csv`) — a mesma informacao para 2023 existe via escopo `base_municipal`. Nao tentamos recuperar por match de nome de municipio (risco de erro maior que o beneficio).
 - **Titulo do modulo as vezes errado na propria planilha fonte**: 1 arquivo (`SINISA_ESGOTO_Indicadores_UF_MR_BR_2024.xlsx`) tem o titulo "Modulo Abastecimento de Agua" mas e' de fato esgoto (confirmado pelos codigos de variavel `IES`/`IFE`). O pipeline detecta o modulo pelo prefixo do codigo quando ele diverge do titulo (log em `data/staging/log_arquivos.csv`, procurar por "AVISO").
 - **Tabelas de importacao/exportacao bilateral de agua/esgoto bruto entre prestadores** (poucas dezenas de linhas cada) foram deliberadamente deixadas de fora — grao de "aresta" entre dois municipios/prestadores, nao cabe no modelo atual. Candidatas a uma extensao futura.
 - **`dim_prestador` nao une nomes entre SINISA e SNIS legado**: a mesma empresa (ex. COPASA) pode ter grafias ligeiramente diferentes nas duas fontes; nao fizemos matching difuso, entao pode haver 2 `id_prestador` para a mesma empresa real.

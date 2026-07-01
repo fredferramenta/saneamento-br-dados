@@ -83,6 +83,22 @@ def main():
     )
     linhas.append("")
 
+    # 3b) codigos de municipio invalidos rejeitados na carga do SINISA (ver
+    # comentario em 05_build_sqlite.py: defeito confirmado em 2 planilhas de
+    # Agua - Locais + Regionais/2023)
+    invalidos_path = STAGING_DIR / "sinisa_cod_ibge_invalidos.csv"
+    if invalidos_path.exists():
+        n_invalidos = max(0, len(invalidos_path.read_text(encoding="utf-8").strip().splitlines()) - 1)
+        linhas.append(f"## Codigos de municipio invalidos rejeitados na carga do SINISA: {n_invalidos}\n")
+        linhas.append(f"Ver `data/staging/{invalidos_path.name}`. Confirmado manualmente: defeito nas planilhas "
+                       "'SINISA_AGUA_Informacoes_Administrativo e Financeiro_Prestadores locais e regionais_2023.xlsx' "
+                       "e 'SINISA_AGUA_Informacoes_Gestao Tecnica Agua_Prestadores locais e regionais_2023.xlsx' -- a "
+                       "coluna cod_IBGE traz uma sequencia incremental (110002, 110003, 110004...) em vez do codigo "
+                       "IBGE real (o nome do municipio ao lado esta correto). Por isso nao ha dados de agua/2023/"
+                       "locais_regionais em fato_valor_municipio -- a mesma informacao existe via escopo "
+                       "base_municipal do mesmo ano.\n")
+    linhas.append("")
+
     # 4) cod_ibge_6 do SNIS legado que nao foram resolvidos para cod_ibge de 7 digitos
     nao_resolvidos_path = STAGING_DIR / "snis_cod_ibge_6_nao_resolvidos.csv"
     if nao_resolvidos_path.exists():
@@ -122,7 +138,7 @@ def main():
     bh = q(con, """
         SELECT ano, modulo, codigo_variavel, escopo, valor_num
         FROM fato_valor_municipio
-        WHERE cod_ibge=3106200 AND codigo_variavel='IAG0001' AND fonte_variavel='S'
+        WHERE cod_ibge=3106200 AND codigo_variavel='DFE0001' AND fonte_variavel='S'
         ORDER BY ano, escopo
     """)
     for row in bh:

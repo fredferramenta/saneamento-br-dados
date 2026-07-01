@@ -192,6 +192,20 @@ def processa_planilha(path: Path, writers, log_rows, dim_variavel_planilhas, dim
 
         tipo = "indicador" if "indicador" in sheet_name.lower() or "indicador" in path.name.lower() else "informacao"
 
+        if tipo == "indicador":
+            # indicadores (IAG/IFA/IES/IFE/IFB) sao calculados a partir dos
+            # codigos de informacao (CAD/GTA/GTE/GFI/COE/DFE) ja carregados
+            # -- guardar os dois seria redundante. Fora de escopo por
+            # decisao do usuario; quem precisar do indicador pronto recalcula
+            # a partir da informacao bruta, ou roda este pipeline sem este
+            # bloco de exclusao.
+            log_rows.append({
+                "arquivo": str(path.relative_to(RAW_DIR)), "aba": sheet_name,
+                "status": "PULADO (indicador -- derivado da informacao, fora de escopo por decisao do usuario)",
+                "ano": ano, "modulo": modulo, "linhas": 0,
+            })
+            continue
+
         if codigo_row[0] in ENTIDADE_MUNICIPIO:
             entidade_tipo = "municipio"
         elif codigo_row[0] in ENTIDADE_TERRITORIO:
@@ -344,7 +358,7 @@ def main():
         print("Abas puladas (revisar log_arquivos.csv):")
         for r in pulados:
             print(" ", r["arquivo"], "|", r["aba"], "|", r["status"])
-    print(f"\n{len(dim_variavel_planilhas)} codigos de indicadores extraidos das planilhas (sem PDF).")
+    print(f"\n{len(dim_variavel_planilhas)} codigos de informacao extraidos dos cabecalhos das planilhas (fallback quando o glossario PDF nao documenta o codigo).")
     print(f"{len(dim_prestador_set)} prestadores distintos.")
 
 
