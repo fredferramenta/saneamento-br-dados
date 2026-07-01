@@ -5,7 +5,7 @@ Banco SQLite unico e indexado por municipio (codigo IBGE) e ano, consolidando:
 - **SINISA** (Sistema Nacional de Informacoes em Saneamento Basico), anos de referencia **2023 e 2024** — formato atual, vigente a partir de agora.
 - **SNIS** (Sistema Nacional de Informacoes sobre Saneamento), serie historica **1995-2022** — formato antigo, que o SINISA substituiu.
 
-O modelo segue o formato **novo** (SINISA) como padrao para atualizacoes futuras; os dados do SNIS antigo entram como uma fonte separada e claramente identificada (`fonte='SNIS_LEGADO'`), sem tentativa de conversao automatica entre os dois vocabularios de codigos (ver "Riscos e limites" abaixo).
+O modelo segue o formato **novo** (SINISA) como padrao para atualizacoes futuras; os dados do SNIS antigo entram como uma fonte separada e claramente identificada (`fonte='SNIS_LEGADO'`, codigos no formato antigo `AG/ES/FN/BL/POP_*`), sem alterar nenhum codigo original. Para consultar serie historica continua (1995-2024) sem se preocupar com qual vocabulario vale em qual ano, ha uma camada de correspondencia curada manualmente — ver "Serie historica continua (crosswalk)" abaixo.
 
 ## Uso rapido
 
@@ -14,17 +14,18 @@ sqlite3 db/sinisa_snis.sqlite
 ```
 
 ```sql
--- serie historica de populacao residente de um municipio (SINISA, 2023-2024)
-SELECT cod_ibge, ano, agua_DFE0001 AS populacao_total
-FROM vw_agua_base_municipal
+-- serie historica CONTINUA 1995-2024 de um municipio, sem se preocupar com o
+-- codigo antigo x novo -- a view escolhe sozinha o codigo certo por ano
+SELECT ano, valor_num, fonte
+FROM vw_serie_historica
 WHERE cod_ibge = 3106200  -- Belo Horizonte
+  AND codigo_canonico = 'pop_atendida_agua'
 ORDER BY ano;
 
--- mesma cidade, indo ate 1995 via SNIS legado (codigo antigo, sem crosswalk -- ver "Riscos")
--- fonte_variavel: 'S' = SINISA, 'L' = SNIS legado (ver secao "Tamanho do banco")
-SELECT ano, modulo, valor_num
-FROM fato_valor_municipio
-WHERE cod_ibge = 3106200 AND fonte_variavel = 'L' AND codigo_variavel = 'GE001'
+-- mesma consulta, mas direto na tabela de fato (sem a view), so' 2023-2024 (SINISA)
+SELECT cod_ibge, ano, agua_DFE0001 AS populacao_total
+FROM vw_agua_base_municipal
+WHERE cod_ibge = 3106200
 ORDER BY ano;
 ```
 
@@ -44,6 +45,7 @@ Pipeline em `scripts/`, cada etapa gera CSVs intermediarios em `data/staging/` (
 | `04_parse_snis_legado.py` | Le os 4 CSVs do SNIS 1995-2022 (UTF-16LE), tambem despivotados para formato longo. |
 | `05_build_sqlite.py` | Monta o schema, carrega dimensoes e fatos, cria indices e as views largas de conveniencia. |
 | `06_validar.py` | Roda checagens de qualidade e escreve `relatorio_validacao.md`. |
+| `07_criar_crosswalk.py` | Le `glossario/crosswalk_snis_sinisa.csv` e cria `dim_variavel_canonica` + `vw_serie_historica` (ver secao abaixo). Roda em segundos direto no banco ja pronto, sem precisar refazer `03`-`06`. |
 
 Para atualizar com um novo ano do SINISA: adicionar as planilhas em `data/raw/` (ou apontar `SINISA_RAW_DIR`), rodar `03` → `05` → `06`. Nenhuma migracao de schema e necessaria — novas variaveis ou anos sao apenas novas linhas de fato.
 
@@ -86,6 +88,25 @@ WHERE cod_ibge = 3106200 -- Belo Horizonte
 ORDER BY ano;
 ```
 
+### Serie historica continua (crosswalk SNIS <-> SINISA)
+
+O SNIS (1995-2022) e o SINISA (2023-2024) usam vocabularios de codigo diferentes para o mesmo conceito -- ex. "populacao atendida com agua" e' `AG001` no SNIS e `GTA0019` no SINISA. Nao existe crosswalk oficial publicado, mas para os indicadores operacionais mais usados (populacao atendida, volumes de agua/esgoto, ligacoes ativas, extensao de rede) fizemos a correspondencia manualmente -- conferindo que os nomes batem e que os valores tem ordem de grandeza compativel no municipio de teste antes de incluir no mapeamento.
+
+Isso vira uma tabela `dim_variavel_canonica` (o mapa) e uma view `vw_serie_historica` que junta os dois lados automaticamente, **sem alterar nenhum `codigo_variavel` original** nas tabelas de fato -- e' so' uma camada de leitura por cima:
+
+```sql
+SELECT ano, valor_num, fonte
+FROM vw_serie_historica
+WHERE cod_ibge = 3106200 AND codigo_canonico = 'vol_esgoto_tratado'
+ORDER BY ano;
+```
+
+Codigos canonicos disponiveis hoje (10, todos operacionais): `pop_total_municipio`, `pop_atendida_agua`, `pop_atendida_esgoto`, `vol_agua_produzido`, `vol_esgoto_coletado`, `vol_esgoto_tratado`, `ligacoes_ativas_agua`, `ligacoes_ativas_esgoto`, `extensao_rede_agua`, `extensao_rede_esgoto`.
+
+**Para adicionar mais um par:** abra `glossario/crosswalk_snis_sinisa.csv`, adicione uma linha (`codigo_canonico`, `nome_canonico`, `modulo`, `codigo_legado`, `codigo_sinisa`, `observacao`) e rode `python3 scripts/07_criar_crosswalk.py` -- leva segundos, roda direto no banco ja pronto, nao precisa refazer o pipeline inteiro. So' inclua um par depois de conferir manualmente que os nomes e os valores fazem sentido juntos (como descrito na `observacao` de cada linha existente) -- nao adicionamos pares so' por similaridade de nome sem checar os numeros.
+
+**Limite:** isso cobre so' os indicadores que ja mapeamos (10, focados no operacional). Ainda nao ha correspondencia para o restante das ~550 variaveis de cada lado (financeiro detalhado, qualidade da agua, cadastro etc.) -- essas continuam exigindo consulta direta a `fato_valor_municipio` com o codigo de cada fonte separadamente.
+
 ## Tamanho do banco e distribuicao
 
 A primeira versao deste banco saiu com **2,16 GB** — maior do que devia. Medindo com `dbstat`, achei 2 causas concretas e corrigi as duas:
@@ -99,7 +120,7 @@ Resultado: **1,18 GB** (46% menor que a primeira versao), com os mesmos dados de
 
 ## Riscos e limites conhecidos (leia antes de usar para serie historica)
 
-- **Sem crosswalk oficial SNIS → SINISA.** Os codigos antigos (`G05A`, `GE001`...) ficam com `fonte='SNIS_LEGADO'`, totalmente separados dos codigos novos (`GTA`, `IAG`...). Nao ha correspondencia automatica entre eles nos dados fornecidos — comparar 1995-2022 com 2023+ exige mapear manualmente variavel a variavel. Alguns campos do glossario SINISA citam a correspondencia antiga no campo `referencia_snis` (ex. "Similar a GE018 do SNIS"), que pode servir de ponto de partida.
+- **Sem crosswalk oficial SNIS → SINISA para a maioria das variaveis.** Os codigos antigos (`AG001`, `ES005`...) ficam com `fonte='SNIS_LEGADO'`, separados dos codigos novos (`GTA`, `GTE`...) nas tabelas de fato — nenhum codigo original foi alterado. Para os ~10 indicadores operacionais mais usados ja existe uma correspondencia curada manualmente (`vw_serie_historica`, ver secao acima); para o restante das ~550 variaveis de cada lado (financeiro detalhado, qualidade, cadastro), comparar 1995-2022 com 2023+ ainda exige mapear manualmente — nao fazemos correspondencia automatica por similaridade de nome, que arrisca juntar coisas que nao sao o mesmo conceito. Alguns campos do glossario SINISA citam a correspondencia antiga no campo `referencia_snis` (ex. "Similar a GE018 do SNIS"), bom ponto de partida para expandir o crosswalk.
 - **`base_municipal` x `locais_regionais` nao sao identicos.** Ambos tem grao municipio e replicam o prestador regional por municipio atendido, mas a contagem de municipios distintos difere um pouco entre os dois recortes no mesmo ano/modulo (ex.: 2023 agua: 5.241 vs 5.284). Ver `relatorio_validacao.md` para a divergencia exata por ano/modulo. Tratamos como `escopo` distinto de proposito, sem forcar uniao.
 - **Heterogeneidade de unidade monetaria no Balanco Patrimonial** (achado replicado dos scripts anteriores do projeto, `process_balanco.py`): parte dos prestadores reporta em R$ mil, outra parte em R$ direto. Este pipeline **nao aplica** a heuristica de correcao — os valores de Balanco estao como no arquivo original.
 - **Campos do bloco "Dados Gerais" repetidos entre arquivos-fonte.** Codigos como `CAD0002`/`CAD0003`/`CAD0005`/`CAD0006`/`DFE0001-3` aparecem em varias planilhas diferentes do mesmo escopo (ex.: Indicadores + 2 planilhas de Informacoes de um mesmo modulo/ano), entao a mesma linha de fato aparecia mais de uma vez. As repeticoes com valor **identico** ja' foram removidas na carga (`05_build_sqlite.py`, ~675 mil linhas). Sobraram **13.284 grupos com valor divergente** entre repeticoes (ver `relatorio_validacao.md`): os campos de data `CAD2005/2006/2105/2106` divergem só no formato de serializacao (`04/02/1999` vs `1999-02-04 00:00:00`, mesma data), e 56 grupos de `CAD0002` divergem por motivo nao identificado (baixo risco, mas vale conferir antes de usar esse campo para segmentacao fina).

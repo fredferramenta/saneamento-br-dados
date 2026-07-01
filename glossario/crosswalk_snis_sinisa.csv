@@ -1,0 +1,11 @@
+codigo_canonico,nome_canonico,modulo,codigo_legado,codigo_sinisa,observacao
+pop_total_municipio,População total do município (IBGE),agua,POP_TOT,DFE0001,Mesmo valor para agua e esgoto no SINISA; usamos a coluna do modulo agua como referencia
+pop_atendida_agua,População atendida com abastecimento de água,agua,AG001,GTA0019,Validado manualmente (relatorio BH/Ipatinga)
+pop_atendida_esgoto,População atendida com esgotamento sanitário,esgoto,ES001,GTE0023,Validado manualmente (relatorio BH/Ipatinga)
+vol_agua_produzido,Volume de água produzido (1.000 m³/ano),agua,AG006,GTA1001,Validado manualmente (relatorio BH/Ipatinga)
+vol_esgoto_coletado,Volume de esgoto coletado (1.000 m³/ano),esgoto,ES005,GTE1002,Validado manualmente (relatorio BH/Ipatinga)
+vol_esgoto_tratado,Volume de esgoto tratado (1.000 m³/ano),esgoto,ES006,GTE1014,Validado manualmente (relatorio BH/Ipatinga)
+ligacoes_ativas_agua,Quantidade de ligações ativas de água,agua,AG002,GTA0003,Validado manualmente (relatorio BH/Ipatinga)
+ligacoes_ativas_esgoto,Quantidade de ligações ativas de esgoto,esgoto,ES002,GTE0003,"Grandezas comparaveis em BH (628045 vs 638717, 2022 vs 2024)"
+extensao_rede_agua,Extensão da rede de água (km),agua,AG005,GTA1102,"Grandezas comparaveis em BH (7022km vs 6361km, 2022 vs 2024)"
+extensao_rede_esgoto,Extensão da rede de esgoto (km),esgoto,ES004,GTE1001,"Grandezas comparaveis em BH (4521km vs 4551km, 2022 vs 2024)"
